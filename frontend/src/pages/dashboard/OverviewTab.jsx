@@ -1,31 +1,64 @@
+import { useState } from 'react'
 import { Area, AreaChart, CartesianGrid, Cell, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { ArrowRight, ClipboardList, ShoppingBag, Sparkles, Users, WalletCards } from 'lucide-react'
 import { Card, CardContent, CardHeader, CardTitle } from '../../components/ui/card'
 import { Badge, PageHeader, StatCard } from '../../components/shared/CommonUI'
-import { chartData, ordersData } from '../../data/mockData'
+import { useOverview, useSignal } from '../../lib/queries'
+import { formatDate, formatDelta, formatMoney, shortDate } from '../../lib/format'
 import { useAuth } from '@/lib/auth'
 
+const KPI_ICONS = { revenue: WalletCards, orders: ClipboardList, avg_basket: ShoppingBag, clients: Users }
+const PIE_COLORS = ['#5b72e8', '#36b98a', '#f2bd46', '#9da8c8']
+const DOT_CLASSES = ['bg-primary', 'bg-emerald-400', 'bg-amber-400', 'bg-slate-400']
+const STATUS = {
+  Complete: ['Livrée', 'green'],
+  Processing: ['En préparation', 'amber'],
+  Shipped: ['Expédiée', 'blue'],
+  Cancelled: ['Annulée', 'red'],
+  Returned: ['Retournée', 'slate'],
+}
 
 export function OverviewTab({ onSelectModule }) {
   const { user } = useAuth()
   const firstName = user?.full_name?.split(' ')[0] ?? ''
+  const [days, setDays] = useState(7)
+  
+  const { data, isLoading, isError, error } = useOverview(days)
+  const { data: signal, isLoading: signalLoading } = useSignal()
+
+  if (isLoading) return <p className="p-6 text-sm text-muted-foreground">Chargement…</p>
+  if (isError) return <p className="p-6 text-sm text-red-500">Impossible de charger les données : {error.message}</p>
+
+  const fmtKpi = (k) =>
+    k.key === 'revenue' || k.key === 'avg_basket'
+      ? formatMoney(k.value, data.currency)
+      : Math.round(k.value).toLocaleString('fr-FR')
+  const revenue = data.kpis.find((k) => k.key === 'revenue')
+  const chartData = data.daily_revenue.map((d) => ({ n: shortDate(d.date), r: d.revenue }))
+
+  // Gestion du ton de la carte signal
+  const signalToneClass = signal?.tone === 'negative' ? 'text-red-400' : 'text-primary'
+
   return (
     <>
       <PageHeader
         title={`Bonjour ${firstName} 👋`}
-        copy={"Voici ce qui se passe dans votre boutique aujourd’hui."}
+        copy={`Voici l’activité de votre boutique · données au ${formatDate(data.reference_date)}.`}
         action={
-          <select className="h-10 rounded-lg border border-input bg-card px-3 text-xs font-semibold">
-            <option>7 derniers jours</option>
-            <option>30 derniers jours</option>
+          <select
+            value={days}
+            onChange={(e) => setDays(Number(e.target.value))}
+            className="h-10 rounded-lg border border-input bg-card px-3 text-xs font-semibold"
+          >
+            <option value={7}>7 derniers jours</option>
+            <option value={30}>30 derniers jours</option>
           </select>
         }
       />
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <StatCard label="Chiffre d’affaires" value="48 295 DH" delta="+12,4%" icon={WalletCards} />
-        <StatCard label="Commandes" value="284" delta="+8,2%" icon={ClipboardList} />
-        <StatCard label="Panier moyen" value="170 DH" delta="+4,8%" icon={ShoppingBag} />
-        <StatCard label="Clients actifs" value="1 248" delta="+16,7%" icon={Users} />
+        {data.kpis.map((k) => (
+          <StatCard key={k.key} label={k.label} value={fmtKpi(k)} delta={formatDelta(k.change_pct)} icon={KPI_ICONS[k.key]} />
+        ))}
       </div>
 
       <div className="mt-5 grid gap-5 xl:grid-cols-[1.55fr_.8fr]">
@@ -33,9 +66,9 @@ export function OverviewTab({ onSelectModule }) {
           <CardHeader className="flex-row items-start justify-between">
             <div>
               <CardTitle className="text-base">Évolution du revenu</CardTitle>
-              <p className="mt-1 text-xs text-muted-foreground">Comparaison avec la période précédente</p>
+              <p className="mt-1 text-xs text-muted-foreground">Variation par rapport à la période précédente</p>
             </div>
-            <Badge tone="green">+12,4%</Badge>
+            <Badge tone={revenue?.change_pct >= 0 ? 'green' : 'red'}>{formatDelta(revenue?.change_pct)}</Badge>
           </CardHeader>
           <CardContent>
             <div className="h-64">
@@ -50,7 +83,10 @@ export function OverviewTab({ onSelectModule }) {
                   <CartesianGrid vertical={false} stroke="#e7eaf1" />
                   <XAxis dataKey="n" axisLine={false} tickLine={false} tick={{ fontSize: 11 }} />
                   <YAxis hide />
-                  <Tooltip contentStyle={{ borderRadius: 10, border: '1px solid #e7eaf1' }} />
+                  <Tooltip
+                    formatter={(v) => formatMoney(v, data.currency)}
+                    contentStyle={{ borderRadius: 10, border: '1px solid #e7eaf1' }}
+                  />
                   <Area type="monotone" dataKey="r" stroke="#5b72e8" strokeWidth="3" fill="url(#area)" />
                 </AreaChart>
               </ResponsiveContainer>
@@ -67,20 +103,19 @@ export function OverviewTab({ onSelectModule }) {
             <div className="h-40">
               <ResponsiveContainer>
                 <PieChart>
-                  <Pie data={[{ v: 48 }, { v: 27 }, { v: 15 }, { v: 10 }]} dataKey="v" innerRadius={45} outerRadius={65}>
-                    <Cell fill="#5b72e8" />
-                    <Cell fill="#36b98a" />
-                    <Cell fill="#f2bd46" />
-                    <Cell fill="#9da8c8" />
+                  <Pie data={data.top_categories} dataKey="share_pct" nameKey="category" innerRadius={45} outerRadius={65}>
+                    {data.top_categories.map((c, i) => (
+                      <Cell key={c.category} fill={PIE_COLORS[i % PIE_COLORS.length]} />
+                    ))}
                   </Pie>
                 </PieChart>
               </ResponsiveContainer>
             </div>
             <div className="grid grid-cols-2 gap-2 text-xs">
-              {['Mode 48%', 'Accessoires 27%', 'Maison 15%', 'Chaussures 10%'].map((x, i) => (
-                <span key={x} className="text-muted-foreground">
-                  <i className={`mr-1 inline-block size-2 rounded-full ${['bg-primary', 'bg-emerald-400', 'bg-amber-400', 'bg-slate-400'][i]}`} />
-                  {x}
+              {data.top_categories.map((c, i) => (
+                <span key={c.category} className="text-muted-foreground">
+                  <i className={`mr-1 inline-block size-2 rounded-full ${DOT_CLASSES[i % DOT_CLASSES.length]}`} />
+                  {c.category} {c.share_pct.toLocaleString('fr-FR')}%
                 </span>
               ))}
             </div>
@@ -107,21 +142,22 @@ export function OverviewTab({ onSelectModule }) {
                 </tr>
               </thead>
               <tbody className="divide-y divide-border">
-                {ordersData.map((o) => (
-                  <tr key={o.id}>
-                    <td className="py-3 font-bold">
-                      {o.id}
-                      <span className="mt-1 block font-normal text-muted-foreground">{o.date}</span>
-                    </td>
-                    <td className="py-3">{o.c}</td>
-                    <td className="py-3 font-bold">{o.total} DH</td>
-                    <td className="py-3">
-                      <Badge tone={o.status === 'Livrée' ? 'green' : o.status === 'En attente' ? 'amber' : 'blue'}>
-                        {o.status}
-                      </Badge>
-                    </td>
-                  </tr>
-                ))}
+                {data.recent_orders.map((o) => {
+                  const [label, tone] = STATUS[o.status] ?? [o.status, 'slate']
+                  return (
+                    <tr key={o.order_id}>
+                      <td className="py-3 font-bold">
+                        #{o.order_id}
+                        <span className="mt-1 block font-normal text-muted-foreground">{formatDate(o.date)}</span>
+                      </td>
+                      <td className="py-3">{o.user_name}</td>
+                      <td className="py-3 font-bold">{formatMoney(o.amount, data.currency)}</td>
+                      <td className="py-3">
+                        <Badge tone={tone}>{label}</Badge>
+                      </td>
+                    </tr>
+                  )
+                })}
               </tbody>
             </table>
           </CardContent>
@@ -135,9 +171,20 @@ export function OverviewTab({ onSelectModule }) {
             </div>
           </CardHeader>
           <CardContent>
-            <p className="text-sm leading-6 text-primary-foreground/80">
-              La demande pour les <b className="text-primary-foreground">robes en satin</b> devrait augmenter de 22% la semaine prochaine.
-            </p>
+            {signalLoading ? (
+              <p className="text-sm text-primary-foreground/60 animate-pulse">Analyse des tendances en cours…</p>
+            ) : signal ? (
+              <>
+                <p className={`text-lg font-bold leading-tight ${signalToneClass}`}>
+                  {signal.headline}
+                </p>
+                <p className="mt-2 text-xs leading-5 text-primary-foreground/80">
+                  {signal.detail}
+                </p>
+              </>
+            ) : (
+              <p className="text-sm text-primary-foreground/60">Signal indisponible.</p>
+            )}
             <button onClick={() => onSelectModule('insights')} className="mt-5 text-xs font-bold text-primary">
               Explorer les insights <ArrowRight className="inline size-3" />
             </button>
