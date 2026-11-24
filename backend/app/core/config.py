@@ -22,6 +22,7 @@ class Settings(BaseSettings):
 
     VERIFY_TOKEN_EXPIRE_HOURS: int = 24
     RESET_TOKEN_EXPIRE_MINUTES: int = 30
+    UPLOAD_DIR: str = "uploads"
 
     @property
     def cors_origins_list(self) -> list[str]:

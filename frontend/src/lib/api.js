@@ -1,5 +1,7 @@
 const BASE = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000'
 
+export const assetUrl = (u) => (u && u.startsWith('/') ? `${BASE}${u}` : u)
+
 let accessToken = null
 let onAuthLost = () => {}
 export const setAccessToken = (t) => { accessToken = t }
@@ -21,16 +23,18 @@ function parseError(data, status) {
   return new ApiError('Erreur serveur. Réessayez.', status)
 }
 
-const send = (path, { method = 'GET', body, token } = {}) =>
-  fetch(`${BASE}${path}`, {
+const send = (path, { method = 'GET', body, token } = {}) => {
+  const isForm = body instanceof FormData
+  return fetch(`${BASE}${path}`, {
     method,
     credentials: 'include',
     headers: {
-      'Content-Type': 'application/json',
+      ...(isForm ? {} : { 'Content-Type': 'application/json' }),
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
     },
-    body: body !== undefined ? JSON.stringify(body) : undefined,
+    body: body === undefined ? undefined : isForm ? body : JSON.stringify(body),
   })
+}
 
 let refreshing = null
 export function refreshSession() {

@@ -1,127 +1,93 @@
 import { useState } from 'react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
-import { Plus, TrendingUp, Users, MoreHorizontal, Edit2, Trash2, X } from 'lucide-react'
+import { Plus, TrendingUp, Users, MoreHorizontal, Edit2, Trash2, X,UserPlus} from 'lucide-react'
 import { Button } from '../../components/ui/button'
 import { Card } from '../../components/ui/card'
 import { Input } from '../../components/ui/input'
 import { Field, Badge, PageHeader, StatCard, Toolbar } from '../../components/shared/CommonUI'
+import { apiRequest } from '@/lib/api'
+import { useAuth } from '@/lib/auth'
+
+const EMPTY_FORM = { nom: '', tel: '', email: '', prix: '', commandes: '', statut: 'Occasionnel' }
+const SEGMENTS = ['Fidèle', 'Régulier', 'Occasionnel']
+const TONES = { Fidèle: 'green', Régulier: 'blue', Occasionnel: 'slate' }
+
+const toUi = (x) => ({
+  id: x.id, nom: x.full_name, tel: x.phone, email: x.email,
+  prix: x.total_spent, commandes: x.orders_count, statut: x.segment,
+})
 
 export function CustomersTab() {
-  const INITIAL_CUSTOMERS = [
-    {
-      id: 1,
-      nom: 'Nadia El Idrissi',
-      tel: '+212 661248890',
-      email: 'nadia@exemple.ma',
-      prix: 4280,
-      commandes: 8,
-      statut: 'Fidèle',
-    },
-    {
-      id: 2,
-      nom: 'Youssef Amrani',
-      tel: '+212 662248890',
-      email: 'youssef@exemple.ma',
-      prix: 1950,
-      commandes: 4,
-      statut: 'Régulier',
-    },
-  ]
+  const { user } = useAuth()
+  const qc = useQueryClient()
+  const base = ['customers', user.id]
+
+  const { data: customers = [], isLoading } = useQuery({
+    queryKey: [...base, 'list'],
+    queryFn: async () => (await apiRequest('/api/customers')).map(toUi),
+  })
+  const { data: stats } = useQuery({
+    queryKey: [...base, 'stats'],
+    queryFn: () => apiRequest('/api/customers/stats'),
+  })
 
   const [q, setQ] = useState('')
-  const [customers, setCustomers] = useState(INITIAL_CUSTOMERS)
   const [isFormOpen, setIsFormOpen] = useState(false)
-  const [editingId, setEditingId] = useState(null)
+  const [editingId, setEditingId] = useState(null)   // UUID
   const [openMenuId, setOpenMenuId] = useState(null)
-  const EMPTY_FORM = {
-    nom: '',
-    tel: '',
-    email: '',
-    prix: '',
-    commandes: '',
-    statut: 'Occasionnel',
-  }
   const [form, setForm] = useState(EMPTY_FORM)
-    const openCreateForm = () => {
-    setEditingId(null)
-    setForm(EMPTY_FORM)
-    setIsFormOpen(true)
-  }
-  const openEditForm = (customer) => {
+
+  const closeForm = () => { setIsFormOpen(false); setEditingId(null) }
+
+  const openCreateForm = () => { setEditingId(null); setForm(EMPTY_FORM); setIsFormOpen(true) }
+
+  const openEditForm = (c) => {
     setOpenMenuId(null)
-
-    setEditingId(customer.id)
-
+    setEditingId(c.id)
     setForm({
-      nom: customer.nom,
-      tel: customer.tel,
-      email: customer.email,
-      prix: String(customer.prix),
-      commandes: String(customer.commandes),
-      statut: customer.statut,
+      nom: c.nom, tel: c.tel, email: c.email,
+      prix: String(c.prix), commandes: String(c.commandes), statut: c.statut,
     })
-
     setIsFormOpen(true)
   }
-  const handleDelete = (id) => {
-    setOpenMenuId(null)
 
-    setCustomers((prev) =>
-      prev.filter((customer) => customer.id !== id)
-    )
+  const saveMutation = useMutation({
+    mutationFn: () => {
+      const body = {
+        full_name: form.nom, phone: form.tel, email: form.email,
+        total_spent: Number(form.prix), orders_count: Number(form.commandes), segment: form.statut,
+      }
+      return editingId
+        ? apiRequest(`/api/customers/${editingId}`, { method: 'PUT', body })
+        : apiRequest('/api/customers', { method: 'POST', body })
+    },
+    onSuccess: () => {
+      toast.success(editingId ? 'Client modifié.' : 'Client ajouté.')
+      qc.invalidateQueries({ queryKey: base })
+      closeForm()
+    },
+    onError: (e) => toast.error(e.message),
+  })
 
-    toast.success('Client supprimé.')
-  }
+  const deleteMutation = useMutation({
+    mutationFn: (id) => apiRequest(`/api/customers/${id}`, { method: 'DELETE' }),
+    onSuccess: () => { toast.success('Client supprimé.'); qc.invalidateQueries({ queryKey: base }) },
+    onError: (e) => toast.error(e.message),
+  })
+
+  const handleDelete = (id) => { setOpenMenuId(null); deleteMutation.mutate(id) }
+
   const handleSaveCustomer = (e) => {
     e.preventDefault()
-
-    if (
-      !form.nom.trim() ||
-      !form.tel.trim() ||
-      !form.email.trim() ||
-      !form.prix ||
-      !form.commandes
-    ) {
-      toast.error('Veuillez remplir tous les champs obligatoires.')
-      return
+    if (!form.nom.trim() || !form.tel.trim() || !form.email.trim() || form.prix === '' || form.commandes === '') {
+      return toast.error('Veuillez remplir tous les champs obligatoires.')
     }
-
-    const customerPayload = {
-      id: editingId || Date.now(),
-      nom: form.nom.trim(),
-      tel: form.tel.trim(),
-      email: form.email.trim(),
-      prix: Number(form.prix),
-      commandes: Number(form.commandes),
-      statut: form.statut,
-    }
-
-    if (editingId) {
-      setCustomers((prev) =>
-        prev.map((customer) =>
-          customer.id === editingId
-            ? customerPayload
-            : customer
-        )
-      )
-
-      toast.success('Client modifié.')
-    } else {
-      setCustomers((prev) => [
-        customerPayload,
-        ...prev,
-      ])
-
-      toast.success('Client ajouté.')
-    }
-
-    setEditingId(null)
-    setIsFormOpen(false)
+    saveMutation.mutate()
   }
-  const rows = customers.filter((customer) =>
-    `${customer.nom} ${customer.email}`
-      .toLowerCase()
-      .includes(q.toLowerCase())
+
+  const rows = customers.filter((c) =>
+    `${c.nom} ${c.email}`.toLowerCase().includes(q.toLowerCase())
   )
 
   return (
@@ -136,127 +102,146 @@ export function CustomersTab() {
         }
       />
       {isFormOpen && (
-        <Card className="mb-6 border-primary/30 bg-card p-6 shadow-md">
-
-          <div className="mb-4 flex items-center justify-between border-b border-border pb-3">
-            <div>
-              <h2 className="text-base font-bold">
-                {editingId
-                  ? 'Modifier le client'
-                  : 'Nouveau client'}
-              </h2>
-
-              <p className="text-xs text-muted-foreground">
-                Informations du client.
-              </p>
-            </div>
-
-            <button
-              onClick={() => setIsFormOpen(false)}
-              className="rounded-lg p-1.5 hover:bg-muted"
-            >
-              <X className="size-4" />
-            </button>
+      <Card className="mb-5 overflow-hidden rounded-xl border-2 border-border bg-card shadow-sm">
+        {/* En-tête fin */}
+        <div className="flex items-center justify-between border-b border-border bg-muted/40 px-4 py-2.5">
+          <div className="flex items-center gap-2">
+            <span className="flex size-6 items-center justify-center rounded-md bg-primary/10 text-primary">
+              <UserPlus className="size-3.5" />
+            </span>
+            <h2 className="text-sm font-semibold text-foreground">
+              {editingId ? 'Modifier le client' : 'Nouveau client'}
+            </h2>
+            <span className="hidden text-xs text-muted-foreground sm:inline">
+              — Informations et suivi client
+            </span>
           </div>
 
-          <form
-            onSubmit={handleSaveCustomer}
-            className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3"
+          <button
+            type="button"
+            onClick={closeForm}
+            aria-label="Fermer le formulaire"
+            className="rounded-md p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
           >
+            <X className="size-4" />
+          </button>
+        </div>
 
-            <Field label="Nom complet *">
-              <Input
-                value={form.nom}
-                onChange={(e) =>
-                  setForm({ ...form, nom: e.target.value })
-                }
-              />
-            </Field>
+        <form onSubmit={handleSaveCustomer} className="space-y-3 p-4">
+          {/* Bloc 1 : Coordonnées */}
+          <div className="rounded-lg border border-border/80 bg-background/60 p-3">
+            <p className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+              Coordonnées
+            </p>
 
-            <Field label="Téléphone *">
-              <Input
-                value={form.tel}
-                onChange={(e) =>
-                  setForm({ ...form, tel: e.target.value })
-                }
-              />
-            </Field>
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              <Field label="Nom complet *">
+                <Input
+                  value={form.nom}
+                  onChange={(e) => setForm({ ...form, nom: e.target.value })}
+                  placeholder="Ex : Youssef El Mansouri"
+                  className="h-8 text-sm"
+                />
+              </Field>
 
-            <Field label="Email *">
-              <Input
-                type="email"
-                value={form.email}
-                onChange={(e) =>
-                  setForm({ ...form, email: e.target.value })
-                }
-              />
-            </Field>
+              <Field label="Téléphone *">
+                <Input
+                  value={form.tel}
+                  onChange={(e) => setForm({ ...form, tel: e.target.value })}
+                  placeholder="+212 6XX XX XX XX"
+                  className="h-8 text-sm"
+                />
+              </Field>
 
-            <Field label="Montant total (DH) *">
-              <Input
-                type="number"
-                value={form.prix}
-                onChange={(e) =>
-                  setForm({ ...form, prix: e.target.value })
-                }
-              />
-            </Field>
+              <Field label="Email *">
+                <Input
+                  type="email"
+                  value={form.email}
+                  onChange={(e) => setForm({ ...form, email: e.target.value })}
+                  placeholder="client@exemple.com"
+                  className="h-8 text-sm"
+                />
+              </Field>
+            </div>
+          </div>
 
-            <Field label="Nombre de commandes *">
-              <Input
-                type="number"
-                value={form.commandes}
-                onChange={(e) =>
-                  setForm({ ...form, commandes: e.target.value })
-                }
-              />
-            </Field>
+          {/* Bloc 2 : Suivi commercial */}
+          <div className="rounded-lg border border-border/80 bg-muted/25 p-3">
+            <p className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+              Suivi commercial
+            </p>
 
-            <Field label="Statut">
-              <select
-                value={form.statut}
-                onChange={(e) =>
-                  setForm({
-                    ...form,
-                    statut: e.target.value,
-                  })
-                }
-                className="h-9 w-full rounded-md border border-input bg-card px-3 text-sm"
-              >
-                <option>Fidèle</option>
-                <option>Régulier</option>
-                <option>Occasionnel</option>
-              </select>
-            </Field>
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              <Field label="Montant total (DH) *">
+                <Input
+                  type="number"
+                  min="0"
+                  value={form.prix}
+                  onChange={(e) => setForm({ ...form, prix: e.target.value })}
+                  placeholder="Ex : 1450"
+                  className="h-8 text-sm"
+                />
+              </Field>
 
-            <div className="flex justify-end gap-2 pt-2 sm:col-span-2 lg:col-span-3">
-              <Button
-                variant="outline"
-                type="button"
-                onClick={() => setIsFormOpen(false)}
-              >
-                Annuler
-              </Button>
+              <Field label="Nombre de commandes *">
+                <Input
+                  type="number"
+                  min="0"
+                  value={form.commandes}
+                  onChange={(e) => setForm({ ...form, commandes: e.target.value })}
+                  placeholder="Ex : 3"
+                  className="h-8 text-sm"
+                />
+              </Field>
 
-              <Button type="submit">
-                {editingId
+              <Field label="Statut">
+                <select
+                  value={form.statut}
+                  onChange={(e) => setForm({ ...form, statut: e.target.value })}
+                  className="h-8 w-full rounded-md border border-input bg-background px-2.5 text-sm text-foreground focus:border-primary focus:outline-none"
+                >
+                  {SEGMENTS.map((s) => (
+                    <option key={s} value={s}>
+                      {s}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+            </div>
+          </div>
+
+          {/* Pied compact */}
+          <div className="flex items-center justify-end gap-2 pt-1">
+            <Button variant="outline" size="sm" type="button" onClick={closeForm}>
+              Annuler
+            </Button>
+
+            <Button size="sm" type="submit" disabled={saveMutation.isPending}>
+              {saveMutation.isPending
+                ? 'Enregistrement...'
+                : editingId
                   ? 'Enregistrer les modifications'
                   : 'Ajouter le client'}
-              </Button>
-            </div>
-          </form>
-        </Card>
-      )}
+            </Button>
+          </div>
+        </form>
+      </Card>
+    )}
       <div className="grid gap-4 sm:grid-cols-3">
-        <StatCard label="Clients actifs" value="1 248" delta="+16,7%" icon={Users} />
-        <StatCard label="Nouveaux ce mois" value="86" delta="+12,1%" icon={Users} />
-        <StatCard label="Taux de retour" value="42,8%" delta="+5,4%" icon={TrendingUp} />
+        <StatCard label="Clients actifs" value={String(stats?.active ?? '–')} delta="Total" icon={Users} />
+        <StatCard label="Nouveaux ce mois" value={String(stats?.new_this_month ?? '–')} delta="Ce mois-ci" icon={Users} />
+        <StatCard
+          label="Taux de retour"
+          value={stats ? `${String(stats.return_rate).replace('.', ',')}%` : '–'}
+          delta="≥ 2 commandes"
+          icon={TrendingUp}
+        />
       </div>
       <div className="mt-5">
         <Toolbar q={q} set={setQ} />
         <Card className="border-border p-5">
           <div className="space-y-4">
-
+            {isLoading && <p className="py-6 text-center text-sm text-muted-foreground">Chargement…</p>}
             {rows.map((customer) => (
 
               <div
@@ -265,10 +250,13 @@ export function CustomersTab() {
               >
 
                 <span className="flex size-10 items-center justify-center rounded-full bg-secondary text-xs font-bold text-primary">
-                  {customer.nom
-                    .split(' ')
+                  {(customer.nom || 'U')
+                    .trim()
+                    .split(/\s+/)
+                    .slice(0, 2)
                     .map((x) => x[0])
-                    .join('')}
+                    .join('')
+                    .toUpperCase()}
                 </span>
 
                 <div className="flex-1">

@@ -13,7 +13,7 @@ export function OverviewTab({ onSelectModule }) {
     <>
       <PageHeader
         title={`Bonjour ${firstName} 👋`}
-        copy={user?.shop_name || "Voici ce qui se passe dans votre boutique aujourd’hui."}
+        copy={"Voici ce qui se passe dans votre boutique aujourd’hui."}
         action={
           <select className="h-10 rounded-lg border border-input bg-card px-3 text-xs font-semibold">
             <option>7 derniers jours</option>
