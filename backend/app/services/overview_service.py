@@ -245,7 +245,7 @@ def get_overview_signal(db: Session) -> SignalResponse:
         tone = "negative"
         detail = f"Nous prévoyons {predicted_7d:,.0f} € de revenus contre {actual_7d:,.0f} € la semaine passée."
 
-    currency = "€"
+    currency = db.execute(text("SELECT currency FROM shop_settings LIMIT 1")).scalar() or "EUR"
 
     return SignalResponse(
         predicted_7d=round(predicted_7d, 2),

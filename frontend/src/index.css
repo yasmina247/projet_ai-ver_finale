@@ -71,4 +71,12 @@
   .animate-float-delayed {
     animation: none !important;
   }
+  .messages-scroll::-webkit-scrollbar {
+  width: 8px;
+}
+
+.messages-scroll::-webkit-scrollbar-thumb {
+  background: #bdbdbd;
+  border-radius: 10px;
+}
 }

@@ -16,11 +16,6 @@ config.set_main_option("sqlalchemy.url", settings.DATABASE_URL.replace("%", "%%"
 
 # remplacer la ligne target_metadata = None
 target_metadata = Base.metadata
-
-
-
-
-
 # this is the Alembic Config object, which provides
 # access to the values within the .ini file in use.
 
@@ -38,6 +33,12 @@ if config.config_file_name is not None:
 # can be acquired:
 # my_important_option = config.get_main_option("my_important_option")
 # ... etc.
+AUTH_TABLES = {"users", "refresh_tokens", "one_time_tokens", "alembic_version",
+               "wa_conversations", "wa_messages"}
+
+
+def include_object(obj, name, type_, reflected, compare_to):
+    return name in AUTH_TABLES if type_ == "table" else True
 
 
 def run_migrations_offline() -> None:
@@ -58,6 +59,7 @@ def run_migrations_offline() -> None:
         target_metadata=target_metadata,
         literal_binds=True,
         dialect_opts={"paramstyle": "named"},
+        include_object=include_object,
     )
 
     with context.begin_transaction():
@@ -79,7 +81,8 @@ def run_migrations_online() -> None:
 
     with connectable.connect() as connection:
         context.configure(
-            connection=connection, target_metadata=target_metadata
+            connection=connection, target_metadata=target_metadata,
+            include_object=include_object
         )
 
         with context.begin_transaction():

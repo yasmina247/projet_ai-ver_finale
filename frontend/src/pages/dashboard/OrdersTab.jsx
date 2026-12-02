@@ -6,52 +6,72 @@ import { Button } from '../../components/ui/button'
 import { Input } from '../../components/ui/input'
 import { Card } from '../../components/ui/card'
 import { Badge, PageHeader, StatCard, Toolbar, Field } from '../../components/shared/CommonUI'
+import { Pager, RemotePicker, useDebounced } from '../../components/shared/RemoteUI'
 import { apiRequest } from '@/lib/api'
-import { useAuth } from '@/lib/auth'
 
-const EMPTY_ORDER_FORM = { id: '', client: '', date: '', montant: '', statut: 'En attente' }
-const STATUSES = ['En attente', 'À préparer', 'Expédiée', 'Livrée', 'Annulée']
-const TONES = { Livrée: 'green', 'En attente': 'amber', 'À préparer': 'amber', Annulée: 'red', Expédiée: 'blue' }
+const EMPTY_ORDER_FORM = { client: null, product: null, qty: '1', date: '', statut: 'En attente' }
+const STATUSES = ['En attente', 'Expédiée', 'Livrée', 'Annulée', 'Retournée']
+const TONES = { Livrée: 'green', 'En attente': 'amber', Annulée: 'red', Retournée: 'red', Expédiée: 'blue' }
+const PAGE_SIZE = 15
 
 const toUi = (x) => ({
-  id: x.id, ref: x.reference, c: x.customer_name, p: x.description,
-  date: x.order_date, total: x.total, status: x.status,
+  id: x.id, ref: x.reference, c: x.customer_name, p: x.description, date: x.order_date,
+  total: x.total, status: x.status, customerId: x.customer_id, productId: x.product_id, qty: x.quantity,
 })
 
-export function OrdersTab() {
-  const { user } = useAuth()
-  const qc = useQueryClient()
-  const base = ['orders', user.id]
+const fetchCustomers = async (s) =>
+  (await apiRequest(`/api/customers?${new URLSearchParams({ search: s, page_size: 8 })}`)).items.map((c) => ({
+    id: c.id, label: `${c.full_name}${c.email ? ' — ' + c.email : ''}`,
+  }))
 
-  const { data: orders = [], isLoading } = useQuery({
-    queryKey: [...base, 'list'],
-    queryFn: async () => (await apiRequest('/api/orders')).map(toUi),
+const fetchProducts = async (s) =>
+  (await apiRequest(`/api/products?${new URLSearchParams({ search: s, page_size: 8 })}`)).items.map((p) => ({
+    id: p.id, label: `${p.name} (${p.price} DH · stock ${p.stock})`,
+  }))
+
+export function OrdersTab() {
+  const qc = useQueryClient()
+  const [q, setQ] = useState('')
+  const [statusFilter, setStatusFilter] = useState('')
+  const [page, setPage] = useState(1)
+  const search = useDebounced(q)
+
+  const { data, isLoading } = useQuery({
+    queryKey: ['orders', 'list', search, statusFilter, page],
+    queryFn: async () => {
+      const qs = new URLSearchParams({ search, status: statusFilter, page, page_size: PAGE_SIZE })
+      const d = await apiRequest(`/api/orders?${qs}`)
+      return { ...d, items: d.items.map(toUi) }
+    },
+    placeholderData: (prev) => prev,
   })
+  const rows = data?.items ?? []
   const { data: stats } = useQuery({
-    queryKey: [...base, 'stats'],
+    queryKey: ['orders', 'stats'],
     queryFn: () => apiRequest('/api/orders/stats'),
   })
 
-  const [q, setQ] = useState('')
-  const [statusFilter, setStatusFilter] = useState('Tous les statuts')
   const [isOrderFormOpen, setIsOrderFormOpen] = useState(false)
-  const [editingOrderId, setEditingOrderId] = useState(null)   // UUID
+  const [editingOrderId, setEditingOrderId] = useState(null)
   const [openMenuId, setOpenMenuId] = useState(null)
   const [orderForm, setOrderForm] = useState(EMPTY_ORDER_FORM)
 
-  const rows = orders.filter(
-    (o) =>
-      `${o.ref} ${o.c}`.toLowerCase().includes(q.toLowerCase()) &&
-      (statusFilter === 'Tous les statuts' || o.status === statusFilter)
-  )
-
   const closeForm = () => { setIsOrderFormOpen(false); setEditingOrderId(null) }
+
+  const refresh = () => {
+    qc.invalidateQueries({ queryKey: ['orders'] })
+    qc.invalidateQueries({ queryKey: ['products'] })
+    qc.invalidateQueries({ queryKey: ['inventory'] })
+  }
 
   const saveMutation = useMutation({
     mutationFn: () => {
       const body = {
-        reference: orderForm.id, customer_name: orderForm.client,
-        order_date: orderForm.date, total: Number(orderForm.montant), status: orderForm.statut,
+        customer_id: orderForm.client.id,
+        product_id: orderForm.product?.id ?? null,
+        quantity: Number(orderForm.qty),
+        order_date: orderForm.date,
+        status: orderForm.statut,
       }
       return editingOrderId
         ? apiRequest(`/api/orders/${editingOrderId}`, { method: 'PUT', body })
@@ -59,7 +79,7 @@ export function OrdersTab() {
     },
     onSuccess: () => {
       toast.success(editingOrderId ? 'Commande mise à jour.' : 'Commande ajoutée.')
-      qc.invalidateQueries({ queryKey: base })
+      refresh()
       closeForm()
     },
     onError: (e) => toast.error(e.message),
@@ -67,26 +87,28 @@ export function OrdersTab() {
 
   const deleteMutation = useMutation({
     mutationFn: (id) => apiRequest(`/api/orders/${id}`, { method: 'DELETE' }),
-    onSuccess: () => { toast.success('Commande supprimée.'); qc.invalidateQueries({ queryKey: base }) },
+    onSuccess: () => { toast.success('Commande supprimée.'); refresh() },
     onError: (e) => toast.error(e.message),
   })
 
   const handleSaveOrder = (e) => {
     e.preventDefault()
-    if (!orderForm.id.trim() || !orderForm.client.trim() || !orderForm.date || orderForm.montant === '') {
+    if (!orderForm.client || !orderForm.date || (!editingOrderId && (!orderForm.product || Number(orderForm.qty) < 1))) {
       return toast.error('Tous les champs sont obligatoires.')
     }
     saveMutation.mutate()
   }
 
-  const openCreateOrderForm = () => {
-    setEditingOrderId(null); setOrderForm(EMPTY_ORDER_FORM); setIsOrderFormOpen(true)
-  }
+  const openCreateOrderForm = () => { setEditingOrderId(null); setOrderForm(EMPTY_ORDER_FORM); setIsOrderFormOpen(true) }
 
   const openEditOrderForm = (o) => {
     setOpenMenuId(null)
     setEditingOrderId(o.id)
-    setOrderForm({ id: o.ref, client: o.c, date: o.date, montant: String(o.total), statut: o.status })
+    setOrderForm({
+      client: { id: o.customerId, label: o.c },
+      product: { id: o.productId, label: o.p },
+      qty: String(o.qty), date: o.date, statut: o.status,
+    })
     setIsOrderFormOpen(true)
   }
 
@@ -114,7 +136,7 @@ export function OrdersTab() {
             </span>
             <h2 className="text-sm font-semibold text-foreground">
               {editingOrderId
-                ? `Modifier la commande (${orderForm.id})`
+                ? `Modifier la commande (#SS-${editingOrderId})`
                 : 'Nouvelle commande'}
             </h2>
             <span className="hidden text-xs text-muted-foreground sm:inline">
@@ -134,96 +156,55 @@ export function OrdersTab() {
 
         <form onSubmit={handleSaveOrder} className="space-y-3 p-4">
           {/* Bloc 1 : Identification & Client */}
+          {/* Bloc 2 : Détails & Suivi */}
           <div className="rounded-lg border border-border/80 bg-background/60 p-3">
             <p className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-              Identification & Client
+              Client & Suivi
             </p>
-
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-              <Field label="ID Commande *">
-                <Input
-                  placeholder="Ex: CMD-001"
-                  value={orderForm.id}
-                  onChange={(e) =>
-                    setOrderForm({
-                      ...orderForm,
-                      id: e.target.value,
-                    })
-                  }
-                  className="h-8 text-sm"
-                />
-              </Field>
-
               <Field label="Client *">
-                <Input
-                  placeholder="Ex: Ahmed Benali"
+                <RemotePicker
                   value={orderForm.client}
-                  onChange={(e) =>
-                    setOrderForm({
-                      ...orderForm,
-                      client: e.target.value,
-                    })
-                  }
-                  className="h-8 text-sm"
+                  onChange={(v) => setOrderForm({ ...orderForm, client: v })}
+                  fetcher={fetchCustomers}
+                  placeholder="Rechercher un client…"
                 />
               </Field>
-
               <Field label="Date *">
-                <Input
-                  type="date"
-                  value={orderForm.date}
-                  onChange={(e) =>
-                    setOrderForm({
-                      ...orderForm,
-                      date: e.target.value,
-                    })
-                  }
-                  className="h-8 text-sm"
-                />
+                <Input type="date" value={orderForm.date} className="h-8 text-sm"
+                  onChange={(e) => setOrderForm({ ...orderForm, date: e.target.value })} />
+              </Field>
+              <Field label="Statut *">
+                <select
+                  value={orderForm.statut}
+                  onChange={(e) => setOrderForm({ ...orderForm, statut: e.target.value })}
+                  className="h-8 w-full rounded-md border border-input bg-background px-2.5 text-sm text-foreground focus:border-primary focus:outline-none"
+                >
+                  {STATUSES.map((s) => <option key={s} value={s}>{s}</option>)}
+                </select>
               </Field>
             </div>
           </div>
 
-          {/* Bloc 2 : Détails & Suivi */}
           <div className="rounded-lg border border-border/80 bg-muted/25 p-3">
             <p className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-              Montant & Statut
+              Article {editingOrderId && '(non modifiable)'} — le montant est calculé automatiquement
             </p>
-
-            <div className="grid gap-3 sm:grid-cols-2">
-              <Field label="Montant (DH) *">
-                <Input
-                  type="number"
-                  min="0"
-                  placeholder="Ex: 850"
-                  value={orderForm.montant}
-                  onChange={(e) =>
-                    setOrderForm({
-                      ...orderForm,
-                      montant: e.target.value,
-                    })
-                  }
-                  className="h-8 text-sm"
-                />
-              </Field>
-
-              <Field label="Statut *">
-                <select
-                  value={orderForm.statut}
-                  onChange={(e) =>
-                    setOrderForm({
-                      ...orderForm,
-                      statut: e.target.value,
-                    })
-                  }
-                  className="h-8 w-full rounded-md border border-input bg-background px-2.5 text-sm text-foreground focus:border-primary focus:outline-none"
-                >
-                  {STATUSES.map((s) => (
-                    <option key={s} value={s}>
-                      {s}
-                    </option>
-                  ))}
-                </select>
+            <div className="grid gap-3 sm:grid-cols-3">
+              <div className="sm:col-span-2">
+                <Field label="Produit *">
+                  <RemotePicker
+                    disabled={!!editingOrderId}
+                    value={orderForm.product}
+                    onChange={(v) => setOrderForm({ ...orderForm, product: v })}
+                    fetcher={fetchProducts}
+                    placeholder="Rechercher un produit…"
+                  />
+                </Field>
+              </div>
+              <Field label="Quantité *">
+                <Input type="number" min="1" disabled={!!editingOrderId} value={orderForm.qty} className="h-8 text-sm"
+                  onChange={(e) => setOrderForm({ ...orderForm, qty: e.target.value })} />
               </Field>
             </div>
           </div>
@@ -253,20 +234,20 @@ export function OrdersTab() {
       <div className="grid gap-4 sm:grid-cols-3">
         <StatCard label="À traiter" value={String(stats?.to_process ?? '–')} delta="Aujourd’hui" icon={Clock3} />
         <StatCard label="En livraison" value={String(stats?.shipping ?? '–')} delta="En cours" icon={Package} />
-        <StatCard label="Livrées ce mois" value={String(stats?.delivered_this_month ?? '–')} delta="Ce mois-ci" icon={Check} />
+        <StatCard label="Livrées ce mois" value={String(stats?.delivered_30d ?? '–')} delta="Ce mois-ci" icon={Check} />
       </div>
       <div className="mt-5">
         <Toolbar
           q={q}
-          set={setQ}
+          set={(v) => { setQ(v); setPage(1) }}
           button={
             <select
               value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value)}
+              onChange={(e) => { setStatusFilter(e.target.value); setPage(1) }}
               className="h-10 rounded-md border border-input bg-card px-3 text-xs"
             >
-              <option>Tous les statuts</option>
-              {STATUSES.map((s) => <option key={s}>{s}</option>)}
+              <option value="">Tous les statuts</option>
+              {STATUSES.map((s) => <option key={s} value={s}>{s}</option>)}
             </select>
           }
         />
@@ -352,6 +333,7 @@ export function OrdersTab() {
             </table>
           </div>
         </Card>
+        <Pager page={page} total={data?.total ?? 0} pageSize={PAGE_SIZE} onChange={setPage} />
       </div>
     </>
   )

@@ -1,17 +1,16 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
-import { Plus, TrendingUp, Users, MoreHorizontal, Edit2, Trash2, X,UserPlus} from 'lucide-react'
+import { Plus, TrendingUp, Users, MoreHorizontal, Edit2, Trash2, X, UserPlus } from 'lucide-react'
 import { Button } from '../../components/ui/button'
 import { Card } from '../../components/ui/card'
 import { Input } from '../../components/ui/input'
 import { Field, Badge, PageHeader, StatCard, Toolbar } from '../../components/shared/CommonUI'
+import { Pager, useDebounced } from '../../components/shared/RemoteUI'
 import { apiRequest } from '@/lib/api'
-import { useAuth } from '@/lib/auth'
 
-const EMPTY_FORM = { nom: '', tel: '', email: '', prix: '', commandes: '', statut: 'Occasionnel' }
-const SEGMENTS = ['Fidèle', 'Régulier', 'Occasionnel']
-const TONES = { Fidèle: 'green', Régulier: 'blue', Occasionnel: 'slate' }
+const EMPTY_FORM = { nom: '', tel: '', email: '' }
+const PAGE_SIZE = 15
 
 const toUi = (x) => ({
   id: x.id, nom: x.full_name, tel: x.phone, email: x.email,
@@ -19,52 +18,50 @@ const toUi = (x) => ({
 })
 
 export function CustomersTab() {
-  const { user } = useAuth()
   const qc = useQueryClient()
-  const base = ['customers', user.id]
+  const [q, setQ] = useState('')
+  const [page, setPage] = useState(1)
+  const search = useDebounced(q)
 
-  const { data: customers = [], isLoading } = useQuery({
-    queryKey: [...base, 'list'],
-    queryFn: async () => (await apiRequest('/api/customers')).map(toUi),
+  const { data, isLoading } = useQuery({
+    queryKey: ['customers', 'list', search, page],
+    queryFn: async () => {
+      const qs = new URLSearchParams({ search, page, page_size: PAGE_SIZE })
+      const d = await apiRequest(`/api/customers?${qs}`)
+      return { ...d, items: d.items.map(toUi) }
+    },
+    placeholderData: (prev) => prev,
   })
+  const rows = data?.items ?? []
   const { data: stats } = useQuery({
-    queryKey: [...base, 'stats'],
+    queryKey: ['customers', 'stats'],
     queryFn: () => apiRequest('/api/customers/stats'),
   })
 
-  const [q, setQ] = useState('')
   const [isFormOpen, setIsFormOpen] = useState(false)
-  const [editingId, setEditingId] = useState(null)   // UUID
+  const [editingId, setEditingId] = useState(null)
   const [openMenuId, setOpenMenuId] = useState(null)
   const [form, setForm] = useState(EMPTY_FORM)
 
   const closeForm = () => { setIsFormOpen(false); setEditingId(null) }
-
   const openCreateForm = () => { setEditingId(null); setForm(EMPTY_FORM); setIsFormOpen(true) }
-
   const openEditForm = (c) => {
     setOpenMenuId(null)
     setEditingId(c.id)
-    setForm({
-      nom: c.nom, tel: c.tel, email: c.email,
-      prix: String(c.prix), commandes: String(c.commandes), statut: c.statut,
-    })
+    setForm({ nom: c.nom, tel: c.tel || '', email: c.email || '' })
     setIsFormOpen(true)
   }
 
   const saveMutation = useMutation({
     mutationFn: () => {
-      const body = {
-        full_name: form.nom, phone: form.tel, email: form.email,
-        total_spent: Number(form.prix), orders_count: Number(form.commandes), segment: form.statut,
-      }
+      const body = { full_name: form.nom, phone: form.tel, email: form.email }
       return editingId
         ? apiRequest(`/api/customers/${editingId}`, { method: 'PUT', body })
         : apiRequest('/api/customers', { method: 'POST', body })
     },
     onSuccess: () => {
       toast.success(editingId ? 'Client modifié.' : 'Client ajouté.')
-      qc.invalidateQueries({ queryKey: base })
+      qc.invalidateQueries({ queryKey: ['customers'] })
       closeForm()
     },
     onError: (e) => toast.error(e.message),
@@ -72,7 +69,7 @@ export function CustomersTab() {
 
   const deleteMutation = useMutation({
     mutationFn: (id) => apiRequest(`/api/customers/${id}`, { method: 'DELETE' }),
-    onSuccess: () => { toast.success('Client supprimé.'); qc.invalidateQueries({ queryKey: base }) },
+    onSuccess: () => { toast.success('Client supprimé.'); qc.invalidateQueries({ queryKey: ['customers'] }) },
     onError: (e) => toast.error(e.message),
   })
 
@@ -80,15 +77,11 @@ export function CustomersTab() {
 
   const handleSaveCustomer = (e) => {
     e.preventDefault()
-    if (!form.nom.trim() || !form.tel.trim() || !form.email.trim() || form.prix === '' || form.commandes === '') {
-      return toast.error('Veuillez remplir tous les champs obligatoires.')
+    if (!form.nom.trim() || !form.email.trim()) {
+      return toast.error('Nom et e-mail obligatoires.')
     }
     saveMutation.mutate()
   }
-
-  const rows = customers.filter((c) =>
-    `${c.nom} ${c.email}`.toLowerCase().includes(q.toLowerCase())
-  )
 
   return (
     <>
@@ -144,7 +137,7 @@ export function CustomersTab() {
                 />
               </Field>
 
-              <Field label="Téléphone *">
+              <Field label="Téléphone ">
                 <Input
                   value={form.tel}
                   onChange={(e) => setForm({ ...form, tel: e.target.value })}
@@ -161,51 +154,6 @@ export function CustomersTab() {
                   placeholder="client@exemple.com"
                   className="h-8 text-sm"
                 />
-              </Field>
-            </div>
-          </div>
-
-          {/* Bloc 2 : Suivi commercial */}
-          <div className="rounded-lg border border-border/80 bg-muted/25 p-3">
-            <p className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-              Suivi commercial
-            </p>
-
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-              <Field label="Montant total (DH) *">
-                <Input
-                  type="number"
-                  min="0"
-                  value={form.prix}
-                  onChange={(e) => setForm({ ...form, prix: e.target.value })}
-                  placeholder="Ex : 1450"
-                  className="h-8 text-sm"
-                />
-              </Field>
-
-              <Field label="Nombre de commandes *">
-                <Input
-                  type="number"
-                  min="0"
-                  value={form.commandes}
-                  onChange={(e) => setForm({ ...form, commandes: e.target.value })}
-                  placeholder="Ex : 3"
-                  className="h-8 text-sm"
-                />
-              </Field>
-
-              <Field label="Statut">
-                <select
-                  value={form.statut}
-                  onChange={(e) => setForm({ ...form, statut: e.target.value })}
-                  className="h-8 w-full rounded-md border border-input bg-background px-2.5 text-sm text-foreground focus:border-primary focus:outline-none"
-                >
-                  {SEGMENTS.map((s) => (
-                    <option key={s} value={s}>
-                      {s}
-                    </option>
-                  ))}
-                </select>
               </Field>
             </div>
           </div>
@@ -228,17 +176,12 @@ export function CustomersTab() {
       </Card>
     )}
       <div className="grid gap-4 sm:grid-cols-3">
-        <StatCard label="Clients actifs" value={String(stats?.active ?? '–')} delta="Total" icon={Users} />
-        <StatCard label="Nouveaux ce mois" value={String(stats?.new_this_month ?? '–')} delta="Ce mois-ci" icon={Users} />
-        <StatCard
-          label="Taux de retour"
-          value={stats ? `${String(stats.return_rate).replace('.', ',')}%` : '–'}
-          delta="≥ 2 commandes"
-          icon={TrendingUp}
-        />
+        <StatCard label="Clients actifs" value={String(stats?.active ?? '–')} delta="30 derniers jours" icon={Users} />
+        <StatCard label="Nouveaux ce mois" value={String(stats?.new_this_month ?? '–')} delta="30 derniers jours" icon={Users} />
+        <StatCard label="Taux de retour" value={stats ? `${String(stats.return_rate).replace('.', ',')}%` : '–'} delta="≥ 2 commandes" icon={TrendingUp} />
       </div>
       <div className="mt-5">
-        <Toolbar q={q} set={setQ} />
+        <Toolbar q={q} set={(v) => { setQ(v); setPage(1) }} />
         <Card className="border-border p-5">
           <div className="space-y-4">
             {isLoading && <p className="py-6 text-center text-sm text-muted-foreground">Chargement…</p>}
@@ -265,13 +208,13 @@ export function CustomersTab() {
                   </b>
 
                   <p className="text-xs text-muted-foreground">
-                    {customer.tel} · {customer.email}
+                    {customer.tel || '—'} · {customer.email}
                   </p>
                 </div>
 
                 <span className="hidden text-right sm:block">
                   <b className="block text-sm">
-                    {customer.prix} DH
+                    {Math.round(customer.prix)} €
                   </b>
 
                   <small className="text-xs text-muted-foreground">
@@ -339,6 +282,7 @@ export function CustomersTab() {
 
           </div>
         </Card>
+        <Pager page={page} total={data?.total ?? 0} pageSize={PAGE_SIZE} onChange={setPage} />
       </div>
     </>
   )

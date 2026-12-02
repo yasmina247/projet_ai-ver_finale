@@ -57,3 +57,13 @@ class TokenOut(BaseModel):
 
 class MessageOut(BaseModel):
     message: str
+
+class ProfileIn(BaseModel):
+    full_name: str = Field(min_length=2, max_length=120)
+
+
+class ChangePasswordIn(BaseModel):
+    current_password: str = Field(min_length=1, max_length=128)
+    new_password: str = Field(min_length=8, max_length=128)
+
+    _pw = field_validator("new_password")(_check_password)

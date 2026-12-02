@@ -6,6 +6,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '../../components/ui/ca
 import { Badge, PageHeader, StatCard } from '../../components/shared/CommonUI'
 import { useInventoryProducts, useSettings } from '../../lib/queries'
 import { formatMoney } from '../../lib/format'
+import { apiRequest } from '@/lib/api'
 
 const FILTERS = [
   ['all', 'Tous'],
@@ -45,7 +46,13 @@ export function InventoryTab() {
         title="Inventaire"
         copy="Stock réel de tous les produits, avec jours de couverture et risque de rupture prédit."
         action={
-          <Button onClick={() => refetch()} disabled={isFetching}>
+          <Button
+            onClick={async () => {
+              await apiRequest('/api/inventory/refresh', { method: 'POST' }).catch(() => {})
+              refetch()
+            }}
+            disabled={isFetching}
+          >
             <RefreshCw className="size-4" /> Actualiser
           </Button>
         }

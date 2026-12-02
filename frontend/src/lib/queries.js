@@ -5,7 +5,7 @@ export const useOverview = (days) =>
   useQuery({ queryKey: ['overview', days], queryFn: () => apiRequest(`/api/overview?days=${days}`) })
 
 export const useInventoryAlerts = (limit = 50) =>
-  useQuery({ queryKey: ['inventory-alerts', limit], queryFn: () => apiRequest(`/api/inventory/alerts?limit=${limit}`) })
+  useQuery({ queryKey: ['inventory', 'alerts', limit], queryFn: () => apiRequest(`/api/inventory/alerts?limit=${limit}`) })
 
 export const useForecast = (horizon) =>
   useQuery({ queryKey: ['forecast', horizon], queryFn: () => apiRequest(`/api/analytics/forecast?horizon=${horizon}`) })
@@ -33,7 +33,7 @@ export const useUpdateSettings = () => {
 }
 export const useInventoryProducts = ({ search = '', status = 'all', page = 1, pageSize = 15 }) =>
   useQuery({
-    queryKey: ['inventory-products', search, status, page, pageSize],
+    queryKey: ['inventory', 'products', search, status, page, pageSize],
     queryFn: () =>
       apiRequest(`/api/inventory/products?${new URLSearchParams({ search, status, page, page_size: pageSize })}`),
     placeholderData: keepPreviousData,

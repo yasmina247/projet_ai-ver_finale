@@ -58,7 +58,6 @@ def get_recommendations(db: Session, product_id: int, top_n: int = 5):
     }
 
 # --- 2. SERVICE POUR LES SEGMENTS ---
-# --- 2. SERVICE POUR LES SEGMENTS ---
 def get_segments(db: Session):
     import os
     import pandas as pd
@@ -81,7 +80,8 @@ def get_segments(db: Session):
     for segment_id, count in counts.items():
         # D'après ton échantillon, le segment 1 a l'air d'être les clients réguliers (frequency élevée)
         # et le segment 0 les clients moins actifs. On va les nommer ainsi :
-        name = "VIP" if segment_id == 1 else "Dormant"
+        from app.services.segmentation_service import segment_names
+        name = segment_names().get(int(segment_id), f"Segment {segment_id}")
         
         segments_list.append({
             "segment_name": name,

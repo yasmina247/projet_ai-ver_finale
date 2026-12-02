@@ -31,3 +31,10 @@ def inventory_products(
     db: Session = Depends(get_db),
 ):
     return get_inventory_products(db, search, status, page, page_size)
+
+from app.services.catalog import bust_stock_cache
+
+@router.post("/refresh")
+def refresh_inventory():
+    bust_stock_cache()
+    return {"ok": True}

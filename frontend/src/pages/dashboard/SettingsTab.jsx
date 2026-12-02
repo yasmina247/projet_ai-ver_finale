@@ -7,6 +7,8 @@ import { Card, CardContent, CardHeader, CardTitle } from '../../components/ui/ca
 import { Field, PageHeader } from '../../components/shared/CommonUI'
 import { useSettings, useUpdateSettings } from '../../lib/queries'
 import { useAuth } from '@/lib/auth'
+import { useMutation, useQuery } from '@tanstack/react-query'
+import { apiRequest } from '@/lib/api'
 
 const SECTIONS = [
   { id: 'merchant', label: 'Profil marchand', icon: User },
@@ -26,7 +28,34 @@ const NOTIFICATIONS = [
 const SELECT = 'h-9 w-full rounded-md border border-input bg-card px-3 text-sm'
 
 export function SettingsTab({ initialSection = 'merchant' }) {
-  const { user } = useAuth()
+  const { user, setUser } = useAuth()
+  const [fullName, setFullName] = useState(user?.full_name ?? '')
+  const [pw, setPw] = useState({ cur: '', next: '', conf: '' })
+
+  const { data: wa } = useQuery({
+    queryKey: ['wa', 'status'],
+    queryFn: () => apiRequest('/api/whatsapp/status'),
+  })
+
+  const profileMutation = useMutation({
+    mutationFn: () => apiRequest('/api/auth/me', { method: 'PATCH', body: { full_name: fullName } }),
+    onSuccess: (u) => { setUser(u); toast.success('Profil enregistré.') },
+    onError: (e) => toast.error(e.message),
+  })
+
+  const pwMutation = useMutation({
+    mutationFn: () => apiRequest('/api/auth/change-password', {
+      method: 'POST', body: { current_password: pw.cur, new_password: pw.next },
+    }),
+    onSuccess: () => { setPw({ cur: '', next: '', conf: '' }); toast.success('Mot de passe mis à jour.') },
+    onError: (e) => toast.error(e.message),
+  })
+
+  const submitPassword = () => {
+    if (!pw.cur || !pw.next) return toast.error('Remplissez tous les champs.')
+    if (pw.next !== pw.conf) return toast.error('Les mots de passe ne correspondent pas.')
+    pwMutation.mutate()
+  }
   const [activeSection, setActiveSection] = useState(initialSection)
   const { data: settings } = useSettings()
   const updateSettings = useUpdateSettings()
@@ -39,8 +68,6 @@ export function SettingsTab({ initialSection = 'merchant' }) {
   useEffect(() => {
     if (settings) setForm({ ...settings, currency: settings.currency === 'DH' ? 'MAD' : settings.currency })
   }, [settings])
-
-  const handleSave = (label) => toast.success(`${label} enregistrés avec succès.`)
 
   const saveSettings = (label) =>
     updateSettings.mutate(form, {
@@ -95,25 +122,13 @@ export function SettingsTab({ initialSection = 'merchant' }) {
             </CardHeader>
             <CardContent className="grid gap-4 sm:grid-cols-2">
               <Field label="Nom complet">
-                <Input defaultValue={user?.full_name || ''} />
-              </Field>
-              <Field label="Rôle dans l’entreprise">
-                <Input defaultValue={user?.role || 'Fondatrice & Gérante'} />
+                <Input value={fullName} onChange={(e) => setFullName(e.target.value)} />
               </Field>
               <Field label="Email professionnel">
-                <Input defaultValue={user?.email || ''} />
-              </Field>
-              <Field label="Téléphone personnel">
-                <Input defaultValue={user?.phone || ''} />
-              </Field>
-              <Field label="Langue de l’interface">
-                <select className={SELECT}>
-                  <option>Français (Maroc)</option>
-                  <option>Arabe</option>
-                </select>
+                <Input value={user?.email ?? ''} disabled />
               </Field>
               <div className="sm:col-span-2">
-                <Button onClick={() => handleSave('Paramètres du profil')}>
+                <Button disabled={profileMutation.isPending || fullName.trim().length < 2} onClick={() => profileMutation.mutate()}>
                   <Check className="size-4" /> Enregistrer
                 </Button>
               </div>
@@ -200,8 +215,8 @@ export function SettingsTab({ initialSection = 'merchant' }) {
               <Field label="Message d’accueil automatique">
                 <Input {...bind('welcome_message')} />
               </Field>
-              <Field label="Token API WhatsApp Cloud (Meta / FastAPI)">
-                <Input type="password" defaultValue="EAAJxxxxxxxxxxxxxx" />
+              <Field label="Connexion à l’API WhatsApp Cloud">
+                <Input disabled value={wa?.connected ? 'Connecté (token défini côté serveur)' : 'Non connecté : mode simulation'} />
               </Field>
               <div className="flex items-center justify-between rounded-xl border border-border bg-muted/40 p-3.5">
                 <div>
@@ -248,16 +263,9 @@ export function SettingsTab({ initialSection = 'merchant' }) {
             </CardHeader>
             <CardContent className="space-y-4">
               <div className="grid gap-4 sm:grid-cols-2">
-                <Field label="Mot de passe actuel">
-                  <Input type="password" placeholder="••••••••" />
-                </Field>
-                <div className="hidden sm:block" />
-                <Field label="Nouveau mot de passe">
-                  <Input type="password" placeholder="Minimum 8 caractères" />
-                </Field>
-                <Field label="Confirmer le nouveau mot de passe">
-                  <Input type="password" placeholder="••••••••" />
-                </Field>
+                <Input type="password" value={pw.cur} onChange={(e) => setPw({ ...pw, cur: e.target.value })} placeholder="••••••••" />
+                <Input type="password" value={pw.next} onChange={(e) => setPw({ ...pw, next: e.target.value })} placeholder="Minimum 8 caractères" />
+                <Input type="password" value={pw.conf} onChange={(e) => setPw({ ...pw, conf: e.target.value })} placeholder="••••••••" />
               </div>
               <div className="flex items-center justify-between rounded-xl border border-border bg-muted/40 p-3.5">
                 <div className="flex items-center gap-3">
@@ -265,13 +273,17 @@ export function SettingsTab({ initialSection = 'merchant' }) {
                   <div>
                     <p className="text-xs font-bold">Double authentification (2FA)</p>
                     <p className="text-[11px] text-muted-foreground">
-                      Sécurisez l’accès à votre boutique avec un code de vérification par email.
+                      Bientôt disponible.
                     </p>
                   </div>
                 </div>
-                <input type="checkbox" className="size-4 accent-primary" />
+                <input
+                  type="checkbox"
+                  disabled
+                  className="size-4 accent-primary"
+                />
               </div>
-              <Button onClick={() => handleSave('Paramètres de sécurité')}>
+              <Button disabled={pwMutation.isPending} onClick={submitPassword}>
                 <Check className="size-4" /> Mettre à jour le mot de passe
               </Button>
             </CardContent>

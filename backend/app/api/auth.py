@@ -1,7 +1,7 @@
 from datetime import timedelta
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -10,7 +10,7 @@ from app.core.config import settings
 from app.core.security import DUMMY_HASH, create_access_token, hash_password, hash_token, verify_password
 from app.db.session import get_db
 from app.models import RefreshToken, TokenType, User
-from app.schemas.auth import (EmailIn, LoginIn, MessageOut, ResetPasswordIn, SignupIn, TokenIn, TokenOut, UserOut)
+from app.schemas.auth import (EmailIn, LoginIn, MessageOut, ResetPasswordIn, SignupIn, TokenIn, TokenOut, UserOut, ProfileIn, ChangePasswordIn)
 from app.services import auth as svc
 from app.services.mail import send_reset_email, send_verification_email
 
@@ -165,3 +165,28 @@ def reset_password(data: ResetPasswordIn, db: Session = Depends(get_db)):
 @router.get("/me", response_model=UserOut)
 def me(user: User = Depends(get_current_user)):
     return user
+
+@router.patch("/me", response_model=UserOut)
+def update_me(data: ProfileIn, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    user.full_name = " ".join(data.full_name.split())
+    db.commit()
+    db.refresh(user)
+    return user
+
+
+@router.post("/change-password", response_model=MessageOut)
+def change_password(data: ChangePasswordIn, request: Request,
+                    user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    if not verify_password(user.password_hash, data.current_password):
+        raise HTTPException(400, "Mot de passe actuel incorrect.")
+    if data.current_password == data.new_password:
+        raise HTTPException(400, "Le nouveau mot de passe doit être différent.")
+    user.password_hash = hash_password(data.new_password)
+    raw = request.cookies.get(REFRESH_COOKIE)
+    current = db.scalar(select(RefreshToken).where(RefreshToken.token_hash == hash_token(raw))) if raw else None
+    q = update(RefreshToken).where(RefreshToken.user_id == user.id, RefreshToken.revoked_at.is_(None))
+    if current:
+        q = q.where(RefreshToken.family_id != current.family_id)   # on garde la session courante
+    db.execute(q.values(revoked_at=svc.now()))
+    db.commit()
+    return MessageOut(message="Mot de passe mis à jour.")
